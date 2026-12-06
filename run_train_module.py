@@ -363,7 +363,7 @@ PROFILES["teacher_clr"] = {
     "USE_LIDAR_INPUT": "1",
     "LIDAR_BEV_SCALE": "2",
     "LIDAR_NUM_SWEEPS": "1",
-    "LIDAR_SLICE_EDGES": "-1.0,-0.3,0.5,1.5,3.0",
+    "LIDAR_SLICE_EDGES": "-0.4,0.15,0.6,1.3,3.0",
     "LIDAR_INTENSITY_MAX": "255",
     "TRAIN_STAGE": "lidar",
     "RADAR_DROPOUT_PROB": "0",

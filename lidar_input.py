@@ -18,7 +18,7 @@ Setări (variabile de mediu):
     LIDAR_BEV_SCALE       2 = grilă de 2× mai fină (384×384, celule de ~0.27 m); 1 = 192×192
     LIDAR_NUM_SWEEPS      câte sweep-uri LiDAR se adună (1 = doar cadrul cheie)
     LIDAR_SLICE_EDGES     limitele feliilor de înălțime, în metri, în sistemul mașinii
-                          (implicit "-1.0,-0.3,0.5,1.5,3.0" -> 4 felii: sol / jos / mijloc / sus)
+                          (implicit "-0.4,0.15,0.6,1.3,3.0" -> 4 felii: sol / jos / mijloc / sus; alese din histograma 07 pe nuScenes, sol la z ≈ 0)
     LIDAR_INTENSITY_MAX   intensitatea care devine 1 după normalizare (implicit 255)
 """
 import os
@@ -57,7 +57,7 @@ def _env_floats(name, default):
     return vals
 
 
-LIDAR_SLICE_EDGES = _env_floats("LIDAR_SLICE_EDGES", "-1.0,-0.3,0.5,1.5,3.0")
+LIDAR_SLICE_EDGES = _env_floats("LIDAR_SLICE_EDGES", "-0.4,0.15,0.6,1.3,3.0")
 LIDAR_HEIGHT_SLICES = len(LIDAR_SLICE_EDGES) - 1
 LIDAR_BEV_CHANNELS = 4 + LIDAR_HEIGHT_SLICES
 try:
