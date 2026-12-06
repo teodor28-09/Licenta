@@ -6,6 +6,8 @@ Ce face:
      BEV LiDAR, cu centrele GT peste ele. Cercurile verzi trebuie să cadă pe puncte LiDAR; dacă nu,
      sistemul de coordonate e greșit.
   2. afișează cât ar ocupa imaginea BEV pe disc (uint8 comprimat), ca estimare pentru tot setul.
+  2b. statistici pe punctele LiDAR brute: înălțimea solului, înălțimea punctelor de pe pietoni și mașini,
+      distribuția intensității -> din ele se aleg LIDAR_SLICE_EDGES și LIDAR_INTENSITY_MAX.
   3. încarcă checkpoint-ul CARMA în profesor și verifică că, înainte de antrenare, profesorul dă exact
      aceleași predicții ca CARMA (ramura LiDAR pornește „invizibilă”).
 
@@ -54,7 +56,10 @@ print(f"    lidar_bev {tuple(lb.shape)} | celule ocupate: {(lb[0] > 0).float().m
 pr = cfg.data.point_cloud_range
 cell = (pr[3] - pr[0]) / lb.shape[1]
 gt = item["gt_center"].numpy()
-names = ["densitate", "z_max", "z_min", "intensitate"] + [f"felie înălțime {i}" for i in range(lb.shape[0] - 4)]
+from lidar_input import LIDAR_SLICE_EDGES, LIDAR_INTENSITY_MAX, load_lidar_points_ref
+E = LIDAR_SLICE_EDGES
+names = ["densitate", "z_max", "z_min", "intensitate (log)"] + [
+    f"felie {i}: {E[i]:+.1f}…{E[i + 1]:+.1f} m" for i in range(lb.shape[0] - 4)]
 fig, axes = plt.subplots(2, 4, figsize=(20, 10))
 for ch, a in enumerate(axes.flat):
     if ch >= lb.shape[0]:
@@ -73,6 +78,48 @@ buf = io.BytesIO()
 np.savez_compressed(buf, bev=(lb.numpy() * 255).round().astype(np.uint8))
 print(f"[2] pe disc (uint8 comprimat): {buf.tell() / 1024:.0f} KB/sample "
       f"-> ~{buf.tell() * 34149 / 1024 ** 3:.1f} GB pentru tot trainval")
+
+# --- 2b. statistici pe punctele brute: de aici alegem feliile și normalizarea intensității ---
+sample = ds.samples[idx]
+pts = load_lidar_points_ref(ds.nusc, sample, ds._reference_sensor_name(sample))
+z, inten = pts[:, 2], pts[:, 3]
+r_xy = np.hypot(pts[:, 0], pts[:, 1])
+q = lambda a, ps: " ".join(f"p{p}={np.percentile(a, p):+.2f}" for p in ps) if len(a) else "-"
+ring = (r_xy > 5) & (r_xy < 20)
+hist, bins = np.histogram(z[ring], bins=np.arange(-3, 3.05, 0.05))
+ground = float(bins[np.argmax(hist)] + 0.025) if ring.any() else float("nan")
+print(f"[2b] {len(pts)} puncte LiDAR în grilă")
+print(f"     z (toate):          {q(z, [1, 5, 25, 50, 75, 95, 99])}")
+print(f"     sol estimat (cel mai frecvent z la 5–20 m de mașină): {ground:+.2f} m")
+cls_names = list(cfg.head.class_names)
+gt_cls = item["gt_class_idx"].numpy()
+for cname in ("pedestrian", "car"):
+    if cname not in cls_names:
+        continue
+    centers = gt[gt_cls == cls_names.index(cname), :2]
+    if len(centers) == 0:
+        continue
+    d = np.min(np.linalg.norm(pts[None, :, :2] - centers[:, None, :], axis=2), axis=0)
+    near = d < (0.4 if cname == "pedestrian" else 1.2)
+    print(f"     z pe {cname:10s} ({near.sum():4d} puncte, {len(centers)} obiecte): {q(z[near], [5, 50, 95])}")
+print(f"     intensitate brută:  {q(inten, [50, 90, 99])}  max={inten.max() if len(inten) else 0:.0f}")
+norm_i = np.clip(np.log1p(np.maximum(inten, 0)) / np.log1p(LIDAR_INTENSITY_MAX), 0, 1)
+print(f"     intensitate normalizată (log, max={LIDAR_INTENSITY_MAX:.0f}): {q(norm_i, [50, 90, 99])}")
+print(f"     felii folosite (LIDAR_SLICE_EDGES): {', '.join(f'{e:+.1f}' for e in E)} m")
+
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(14, 4.5))
+a1.hist(z, bins=np.arange(-3, 4.05, 0.05), color="#534AB7")
+a1.set_yscale("log"); a1.set_xlabel("z [m] (sistemul mașinii)"); a1.set_ylabel("nr. puncte (log)")
+for e in E:
+    a1.axvline(e, color="#D85A30", ls="--", lw=1)
+a1.axvline(ground, color="#1D9E75", lw=1.5, label=f"sol estimat {ground:+.2f} m")
+a1.legend(); a1.set_title("Înălțimea punctelor LiDAR; linii portocalii = limitele feliilor")
+a2.hist(inten, bins=64, color="#0F6E56")
+a2.set_yscale("log"); a2.set_xlabel("intensitate brută"); a2.set_ylabel("nr. puncte (log)")
+a2.set_title("Intensitatea LiDAR")
+out_hist = OUT_DIR / f"07_lidar_hist_{args.split}{idx:04d}.png"
+fig.savefig(out_hist, dpi=100, bbox_inches="tight")
+print(f"     histograme: {out_hist}")
 
 if args.skip_model:
     raise SystemExit
