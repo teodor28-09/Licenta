@@ -19,7 +19,8 @@ Ce produce (în explorare/output):
 
 Rulare (din rădăcina repo-ului, cu venv activ):
   python explorare/08_lidar_slices_real.py --index 10
-  python explorare/08_lidar_slices_real.py --index 60 --range 25 --corridor 5 --zoom-class car
+  python explorare/08_lidar_slices_real.py --index 10 --sweeps 5     # 5 cadre adunate + comparație cu 1
+  python explorare/08_lidar_slices_real.py --index 60 --zoom-class car --thin
 """
 import contextlib
 import io
@@ -97,8 +98,20 @@ def cells_in_box(b, pr, H, W):
     return rr.ravel()[m], cc.ravel()[m]
 
 
-def slice_stats(lb, boxes, pr, edges):
-    """Pentru fiecare clasă: în ce fracție din obiecte e aprinsă fiecare felie în interiorul cutiei."""
+DIST_BINS = (0.0, 15.0, 30.0, 52.0)
+
+
+def dist_bin(b):
+    d = float(np.hypot(*b["center"][:2]))
+    for lo, hi in zip(DIST_BINS[:-1], DIST_BINS[1:]):
+        if lo <= d < hi:
+            return f"{lo:.0f}-{hi:.0f}m"
+    return f">{DIST_BINS[-1]:.0f}m"
+
+
+def slice_stats(lb, boxes, pr, edges, by_distance=False):
+    """Pentru fiecare clasă (și opțional interval de distanță): în ce fracție din obiecte e aprinsă
+    fiecare felie în interiorul cutiei. Întoarce {cheie: (nr. obiecte, fracții pe felii, puncte medii în cutie)}."""
     S = len(edges) - 1
     H, W = lb.shape[1:]
     per = {}
@@ -109,12 +122,30 @@ def slice_stats(lb, boxes, pr, edges):
             continue
         rr, cc = cells_in_box(b, pr, H, W)
         act = [(lb[4 + k, rr, cc] > 0).any() for k in range(S)]
-        per.setdefault(b["cls"], []).append(act)
+        key = (b["cls"], dist_bin(b)) if by_distance else b["cls"]
+        per.setdefault(key, []).append(act)
     return {k: (len(v), np.mean(np.array(v, float), axis=0)) for k, v in per.items()}
 
 
-def make_figure(pts, lb, boxes, pr, edges, title, out_png, view=30.0, corridor=4.0,
-                zoom_class="pedestrian", n_zoom=4):
+def print_table(title, stats, S, indent="    "):
+    print(f"{indent}{title}")
+    print(f"{indent}{'clasa':24s}   n   " + "  ".join(f"f{i}" for i in range(S)))
+    for key, (n, fr) in sorted(stats.items(), key=lambda kv: (str(kv[0]))):
+        name = key if isinstance(key, str) else f"{key[0]} {key[1]}"
+        print(f"{indent}{name:24s} {n:4d}  " + " ".join(f"{100 * v:3.0f}" for v in fr))
+
+
+def _thicken(m):
+    """Doar pentru desen: o celulă aprinsă se desenează 3x3, ca liniile subțiri să se vadă."""
+    out = m.copy()
+    for dr in (-1, 0, 1):
+        for dc in (-1, 0, 1):
+            out |= np.roll(np.roll(m, dr, 0), dc, 1)
+    return out
+
+
+def make_figure(pts, lb, boxes, pr, edges, title, out_png, view=25.0, corridor=10.0,
+                zoom_class="pedestrian", n_zoom=4, thick=True):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -140,7 +171,7 @@ def make_figure(pts, lb, boxes, pr, edges, title, out_png, view=30.0, corridor=4
         ax.text(1.01, (edges[i] + edges[i + 1]) / 2, f"felia {i}: {names[i]}\n{edges[i]:+.2f}…{edges[i + 1]:+.2f} m",
                 transform=ax.get_yaxis_transform(), fontsize=9, color=cols_s[i], va="center", fontweight="bold")
     band = near & (np.abs(pts[:, 1]) < corridor)
-    ax.scatter(pts[band, 0], pts[band, 2], s=1.2, c=pcol[band])
+    ax.scatter(pts[band, 0], pts[band, 2], s=2.0, c=pcol[band])
     for b in vis_boxes:
         if abs(b["center"][1]) >= corridor:
             continue
@@ -159,7 +190,7 @@ def make_figure(pts, lb, boxes, pr, edges, title, out_png, view=30.0, corridor=4
     ax = fig.add_subplot(gs[0, 3:])
     order = np.argsort(np.where(inside, sl, -1))
     order = order[near[order]]
-    ax.scatter(pts[order, 1], pts[order, 0], s=0.4, c=pcol[order])
+    ax.scatter(pts[order, 1], pts[order, 0], s=0.8, c=pcol[order])
     for b in vis_boxes:
         c = box_corners_xy(b)
         ax.plot(c[:, 1], c[:, 0], color=CLASS_COLORS.get(b["cls"], "black"), lw=0.9)
@@ -178,7 +209,8 @@ def make_figure(pts, lb, boxes, pr, edges, title, out_png, view=30.0, corridor=4
             ax.imshow(lb[ch], origin="lower", extent=ext, cmap="magma", vmin=0, vmax=1, interpolation="nearest")
         else:
             img = np.ones(lb.shape[1:] + (3,))
-            img[lb[ch] > 0] = matplotlib.colors.to_rgb(col)
+            on = lb[ch] > 0
+            img[_thicken(on) if thick else on] = matplotlib.colors.to_rgb(col)
             ax.imshow(img, origin="lower", extent=ext, interpolation="nearest")
         for b in vis_boxes:
             c = box_corners_xy(b)
@@ -221,7 +253,8 @@ def make_figure(pts, lb, boxes, pr, edges, title, out_png, view=30.0, corridor=4
         lines.append(f"{cls[:12]:12s} {n:4d}  " + " ".join(f"{100 * v:3.0f}" for v in fr))
     ax.text(0, 1, "\n".join(lines), va="top", family="monospace", fontsize=9.5)
 
-    fig.suptitle(f"Felii LiDAR reale prin pipeline-ul nostru - {title}", fontsize=14, y=0.995)
+    fig.suptitle(f"Felii LiDAR reale prin pipeline-ul nostru - {title}"
+                 + (" (feliile sunt îngroșate 3x3 doar la desen)" if thick else ""), fontsize=14, y=0.995)
     fig.savefig(out_png, dpi=100, bbox_inches="tight")
     plt.close(fig)
     return stats
@@ -231,9 +264,12 @@ def main():
     from _setup import base_parser, CARMA_DIR, OUT_DIR, check_index, sample_title
 
     p = base_parser("Feliile de înălțime LiDAR pe un sample real")
-    p.add_argument("--range", type=float, default=30.0, help="cât arătăm în jurul mașinii [m]")
-    p.add_argument("--corridor", type=float, default=4.0, help="lățimea culoarului din vederea laterală: |y| < corridor")
+    p.add_argument("--range", type=float, default=25.0, help="cât arătăm în jurul mașinii [m]")
+    p.add_argument("--corridor", type=float, default=10.0, help="lățimea culoarului din vederea laterală: |y| < corridor")
     p.add_argument("--zoom-class", default="pedestrian")
+    p.add_argument("--sweeps", type=int, default=1,
+                   help="câte sweep-uri LiDAR se adună (setează LIDAR_NUM_SWEEPS; nuScenes are ~10 sweep-uri între două cadre cheie)")
+    p.add_argument("--thin", action="store_true", help="desenează feliile fără îngroșare (pixel = celulă)")
     args = p.parse_args()
 
     os.environ["CARMA_TRAINVAL_ROOT"] = str(args.data_root)
@@ -242,6 +278,8 @@ def main():
     import run_train_module as rtm
     with contextlib.redirect_stdout(io.StringIO()):
         rtm.apply_profile("teacher_clr")  # USE_LIDAR_INPUT=1 + aceleași felii ca la antrenare
+    # după profil și ÎNAINTE de importul lidar_input: modulul citește LIDAR_NUM_SWEEPS la import
+    os.environ["LIDAR_NUM_SWEEPS"] = str(max(1, args.sweeps))
 
     from config import cfg
     from processing import NuScenesDataset
@@ -250,14 +288,19 @@ def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     ds = NuScenesDataset(args.split)
     idx = check_index(ds, args.index)
-    item = ds[idx]
+    try:
+        item = ds[idx]
+    except FileNotFoundError as e:
+        raise SystemExit(f"lipsește un fișier sweep LiDAR ({e}). Pentru --sweeps > 1 trebuie folderul "
+                         f"sweeps/LIDAR_TOP în dataset; rulează cu --sweeps 1 sau copiază sweep-urile.")
     assert "lidar_bev" in item, "lipsește 'lidar_bev': verifică processing.py și profilul teacher_clr"
     lb = item["lidar_bev"].numpy()
     sample = ds.samples[idx]
     ref = ds._reference_sensor_name(sample)
     pts = load_lidar_points_ref(ds.nusc, sample, ref)
     pr = np.asarray(cfg.data.point_cloud_range, float)
-    print(f"[1] {sample_title(ds, idx)} | {len(pts)} puncte LiDAR | lidar_bev {lb.shape} | ref {ref}")
+    print(f"[1] {sample_title(ds, idx)} | {args.sweeps} sweep(-uri) | {len(pts)} puncte LiDAR | "
+          f"lidar_bev {lb.shape} | ref {ref}")
 
     again = rasterize_lidar_bev(pts).numpy()
     diff = np.abs(again - lb).max()
@@ -265,14 +308,26 @@ def main():
           + ("(OK, pipeline consecvent)" if diff < 1e-6 else "(ATENȚIE: ar trebui să fie 0)"))
 
     boxes = boxes_in_ref(ds.nusc, sample, ref)
-    out_png = OUT_DIR / f"08_lidar_slices_{args.split}{idx:04d}.png"
-    stats = make_figure(pts, lb, boxes, pr, LIDAR_SLICE_EDGES, sample_title(ds, idx), out_png,
-                        view=args.range, corridor=args.corridor, zoom_class=args.zoom_class)
+    out_png = OUT_DIR / f"08_lidar_slices_{args.split}{idx:04d}_sw{args.sweeps}.png"
+    title = f"{sample_title(ds, idx)} | {args.sweeps} sweep(-uri), {len(pts)} puncte"
+    make_figure(pts, lb, boxes, pr, LIDAR_SLICE_EDGES, title, out_png, view=args.range,
+                corridor=args.corridor, zoom_class=args.zoom_class, thick=not args.thin)
     S = len(LIDAR_SLICE_EDGES) - 1
-    print(f"[3] {len(boxes)} cutii GT; % obiecte (cu puncte LiDAR) la care felia e aprinsă în cutie:")
-    print("    clasa          n   " + "  ".join(f"f{i}" for i in range(S)))
-    for cls, (n, fr) in sorted(stats.items(), key=lambda kv: -kv[1][0]):
-        print(f"    {cls:12s} {n:4d}  " + " ".join(f"{100 * v:3.0f}" for v in fr))
+    print(f"[3] {len(boxes)} cutii GT; % obiecte (cu puncte LiDAR, în grilă) la care felia e aprinsă în cutie:")
+    print_table(f"cu {args.sweeps} sweep(-uri):", slice_stats(lb, boxes, pr, LIDAR_SLICE_EDGES), S)
+    print_table("pe distanță:", slice_stats(lb, boxes, pr, LIDAR_SLICE_EDGES, by_distance=True), S)
+
+    if args.sweeps > 1:
+        # comparație directă cu un singur cadru, pe același sample
+        pts1 = load_lidar_points_ref(ds.nusc, sample, ref, num_sweeps=1)
+        lb1 = rasterize_lidar_bev(pts1).numpy()
+        print(f"[3b] comparație: 1 sweep = {len(pts1)} puncte, {args.sweeps} sweep-uri = {len(pts)} puncte "
+              f"(x{len(pts) / max(len(pts1), 1):.1f}); celule ocupate {np.mean(lb1[0] > 0) * 100:.1f}% -> "
+              f"{np.mean(lb[0] > 0) * 100:.1f}%")
+        print_table("cu 1 sweep:", slice_stats(lb1, boxes, pr, LIDAR_SLICE_EDGES), S)
+        print_table("cu 1 sweep, pe distanță:", slice_stats(lb1, boxes, pr, LIDAR_SLICE_EDGES, by_distance=True), S)
+        print("     atenție: sweep-urile sunt aliniate doar după mișcarea mașinii noastre; obiectele care se mișcă\n"
+              "     lasă o „dâră” (până la ~0.5 s în urmă), vizibilă în vederea de sus și în zoom.")
     print(f"[4] figura: {out_png}")
 
 
