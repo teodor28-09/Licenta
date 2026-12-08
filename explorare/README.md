@@ -34,6 +34,8 @@ Imaginile se salvează în `explorare\output\`.
 | `04_radar_steps.py` | radarul pas cu pas (.pcd, filtre, cadrul ego, cele 13 feature-uri, padding) și comparația cu codul original. Opțiuni: `--sweeps 6`, `--no-align` |
 | `05_radar_bevnet.py` | `RadarBEVNet` pe un sample: formele la fiecare pas și cele 5 hărți. Cu `--checkpoint checkpoints\CARMA_map0.4922.pth` încarcă ponderile radar antrenate |
 | `06_targets.py` | cum devine o adnotare heatmap + 10 numere de regresie, și decodarea înapoi. Opțiune: `--object pedestrian` |
+| `07_teacher_check.py` | profesorul cu LiDAR: cele 8 canale `lidar_bev`, statistici de înălțime/intensitate și verificarea că pornește identic cu CARMA |
+| `08_lidar_slices_real.py` | feliile de înălțime pe norul LiDAR real: vedere laterală + de sus colorate pe felii, feliile din `lidar_bev` cu cutiile GT, zoom pe pietoni și % felii aprinse pe clasă. Opțiuni: `--range 30`, `--corridor 4`, `--zoom-class car` |
 
 Scripturile 03 și 04 refac de mână procesarea și o compară cu tensorul produs de
 `NuScenesDataset`. Diferența afișată trebuie să fie ~0. Dacă nu e, înseamnă că s-a schimbat
