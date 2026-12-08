@@ -92,7 +92,8 @@ def cells_in_box(b, pr, H, W):
     xy = np.c_[pr[0] + (rr.ravel() + 0.5) * cx, pr[1] + (cc.ravel() + 0.5) * cy]
     m, _ = points_in_box(xy, b)
     if not m.any():  # obiect mai mic decât o celulă: ia celula centrului
-        return (np.array([int((b["center"][0] - pr[0]) / cx)]), np.array([int((b["center"][1] - pr[1]) / cy)]))
+        return (np.array([int(np.clip((b["center"][0] - pr[0]) / cx, 0, H - 1))]),
+                np.array([int(np.clip((b["center"][1] - pr[1]) / cy, 0, W - 1))]))
     return rr.ravel()[m], cc.ravel()[m]
 
 
@@ -102,7 +103,9 @@ def slice_stats(lb, boxes, pr, edges):
     H, W = lb.shape[1:]
     per = {}
     for b in boxes:
-        if b["n_lidar"] == 0:
+        x, y = b["center"][:2]
+        # obiectele fără puncte LiDAR sau cu centrul în afara grilei (±51.2 m) nu au ce celule să aprindă
+        if b["n_lidar"] == 0 or not (pr[0] <= x < pr[3] and pr[1] <= y < pr[4]):
             continue
         rr, cc = cells_in_box(b, pr, H, W)
         act = [(lb[4 + k, rr, cc] > 0).any() for k in range(S)]
