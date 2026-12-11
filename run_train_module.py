@@ -404,7 +404,7 @@ def apply_overrides() -> None:
     ckpt_dir = os.environ.get("CHECKPOINT_DIR", "")
     if "{TRAIN_STAGE}" in ckpt_dir:
         os.environ["CHECKPOINT_DIR"] = ckpt_dir.replace("{TRAIN_STAGE}", os.environ.get("TRAIN_STAGE", "all"))
-    print(f"  CHECKPOINT_DIR={os.environ.get('CHECKPOINT_DIR')}")
+        print(f"  CHECKPOINT_DIR={os.environ['CHECKPOINT_DIR']}")
 
 
 def _checkpoint_is_finite(path: str) -> bool:
@@ -531,6 +531,12 @@ def patch_train_stage_for_bev_neck(train_module) -> None:
 
             "verifier": ["head.candidate_verifier"],
             "radar_encoder": ["radar_encoder"],
+            # profesorul cu LiDAR (CARMA_MODEL=teacher): întâi doar ramura LiDAR, apoi și fuziunea + head-ul
+            "lidar": ["radar_encoder.lidar_encoder", "radar_encoder.range_fusion"],
+            "lidar_fusion": [
+                "radar_encoder.lidar_encoder", "radar_encoder.range_fusion",
+                "camf", "bev_neck", "bev_transformer", "camera_guided_fusion", "head",
+            ],
             "camf_gate": ["camf.modality_gate", "camf.camera_alpha", "camf.radar_alpha"],
             "heads": [
                 "bev_neck", "bev_transformer", "camera_guided_fusion", "head",
