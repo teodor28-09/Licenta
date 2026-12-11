@@ -3,11 +3,12 @@ Pornește / urmărește / oprește antrenări CARMA din notebook-ul Jupyter de p
 
 Folosire (într-o celulă):
     import sys; sys.path.insert(0, "/home/stefan-daniel.achirei/licenta_teodor/Licenta")
-    from hpc.launch_train import start, status, stop, kill, runs
+    from hpc.launch_train import start, status, stop, kill, runs, evaluate
 
     start("smoke1", profile="teacher_clr", gpus="0", overrides={"EPOCHS": 106, "TRAIN_MAX_SAMPLES": 200})
     status("smoke1")            # ultimele rânduri din log + dacă rulează + GPU-uri
     stop("smoke1")              # oprire curată: salvează checkpoint-ul și se oprește
+    evaluate("carma_val1000", gpu="2", max_samples=1000)   # CARMA pe 1000 de sample-uri val (fundal)
     kill("smoke1")              # doar în caz de blocaj: omoară procesul
 
 Ce face start():
@@ -70,6 +71,49 @@ def start(name, profile="teacher_clr", gpus="0", overrides=None,
     if bad:
         raise ValueError(f"valorile nu pot conține ';' (separatorul CARMA_OVERRIDES): {bad}")
 
+    env = _base_env(gpu_list, data_root, version)
+    env.update({
+        "CARMA_STAGE": profile,
+        "CARMA_OVERRIDES": ";".join(f"{k}={v}" for k, v in overrides.items()),
+        "CARMA_LOG_DIR": str(run_dir),
+        "CARMA_STOP_FILE": str(run_dir / "STOP_TRAINING.txt"),
+        "CARMA_STOP_VALIDATE_FILE": str(run_dir / "STOP_TRAINING_VALIDATE.txt"),
+    })
+    if len(gpu_list) <= 1:
+        cmd = [str(VENV / "bin" / "python"), "run_train_module.py"]
+    else:
+        cmd = [str(VENV / "bin" / "torchrun"), "--standalone", f"--nproc_per_node={len(gpu_list)}",
+               "run_train_module.py"]
+    header = f"profile={profile} | GPU={gpus} | CARMA_OVERRIDES={env['CARMA_OVERRIDES']}"
+    return _launch(name, cmd, env, header)
+
+
+def evaluate(name, gpu="2", checkpoint=None, profile="trainval", max_samples=1000,
+             subset_mode="random", seed=42, viz=False, data_root=None, version="v1.0-trainval"):
+    """Rulează validate.py în fundal pe un singur GPU.
+
+    profile="trainval" = CARMA original; profile="teacher_clr" = profesorul (checkpoint-ul lui).
+    max_samples + subset_mode="random" + seed=42 = exact sample-urile de validare de la antrenare
+    (când antrenarea folosește același VAL_MAX_SAMPLES). max_samples=0 = tot val-ul (6019).
+    Rezultatele: training_logs/<nume>/<nume>_summary.txt, _stats.json, _per_class.csv.
+    """
+    if _alive(name):
+        print(f"'{name}' rulează deja (PID {_pid(name)}).")
+        return None
+    run_dir = _run_dir(name)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    ckpt = checkpoint or str(REPO / "checkpoints" / "CARMA_map0.4922.pth")
+    env = _base_env([str(gpu)], data_root, version)
+    cmd = [str(VENV / "bin" / "python"), "validate.py", "--checkpoint", str(ckpt), "--profile", profile,
+           "--max-samples", str(max_samples), "--subset-mode", subset_mode, "--seed", str(seed),
+           "--data-root", env["CARMA_TRAINVAL_ROOT"], "--version", version,
+           "--out", str(run_dir), "--name", name]
+    if not viz:
+        cmd.append("--no-viz")
+    return _launch(name, cmd, env, f"EVALUARE | profile={profile} | GPU={gpu} | checkpoint={ckpt}")
+
+
+def _base_env(gpu_list, data_root, version):
     home = pwd.getpwuid(os.getuid()).pw_dir
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)                       # altfel se amestecă pachetele kernelului Jupyter
@@ -80,29 +124,21 @@ def start(name, profile="teacher_clr", gpus="0", overrides=None,
         "VIRTUAL_ENV": str(VENV),
         "PATH": f"{VENV / 'bin'}:{env.get('PATH', '')}",
         "CUDA_VISIBLE_DEVICES": ",".join(gpu_list),
-        "CARMA_STAGE": profile,
         "CARMA_TRAINVAL_ROOT": str(data_root or DATA_ROOT),
         "CARMA_TRAINVAL_VERSION": version,
-        "CARMA_OVERRIDES": ";".join(f"{k}={v}" for k, v in overrides.items()),
-        "CARMA_LOG_DIR": str(run_dir),
-        "CARMA_STOP_FILE": str(run_dir / "STOP_TRAINING.txt"),
-        "CARMA_STOP_VALIDATE_FILE": str(run_dir / "STOP_TRAINING_VALIDATE.txt"),
     })
+    return env
 
-    if len(gpu_list) <= 1:
-        cmd = [str(VENV / "bin" / "python"), "run_train_module.py"]
-    else:
-        cmd = [str(VENV / "bin" / "torchrun"), "--standalone", f"--nproc_per_node={len(gpu_list)}",
-               "run_train_module.py"]
 
+def _launch(name, cmd, env, header):
+    run_dir = _run_dir(name)
     out = open(run_dir / "console.out", "a", buffering=1)
-    out.write(f"\n===== START {time.strftime('%Y-%m-%d %H:%M:%S')} | profile={profile} | GPU={gpus}\n")
-    out.write(f"===== CARMA_OVERRIDES={env['CARMA_OVERRIDES']}\n===== {' '.join(cmd)}\n")
+    out.write(f"\n===== START {time.strftime('%Y-%m-%d %H:%M:%S')} | {header}\n===== {' '.join(cmd)}\n")
     p = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=out, stderr=subprocess.STDOUT,
                          start_new_session=True)
     _PROCS[name] = p
     (run_dir / "pid.txt").write_text(str(p.pid))
-    print(f"'{name}' pornit: PID {p.pid} | GPU {gpus} | profil {profile}")
+    print(f"'{name}' pornit: PID {p.pid} | {header}")
     print(f"log: {run_dir / 'console.out'}")
     return p.pid
 

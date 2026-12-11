@@ -55,6 +55,43 @@ VIZ_SAMPLES = 1
 
 
 # -----------------------------------------------------------------------------
+# Name: _parse_cli_args
+# Type: Function
+# Description: Optional command-line overrides for the constants above. Without arguments the
+#              script behaves exactly as before (it uses the constants).
+# -----------------------------------------------------------------------------
+def _parse_cli_args(argv=None) -> None:
+    import argparse
+    global CHECKPOINT, PROFILE, DATA_ROOT, VERSION, SPLIT, MAX_SAMPLES, DATASET_PERCENT
+    global SUBSET_MODE, SUBSET_SEED, NUM_WORKERS, OUTPUT_DIR, RESULT_NAME, SAVE_VISUALIZATIONS, VAL_DECODE_HEAT
+
+    p = argparse.ArgumentParser(description="Validare CARMA / profesor pe un checkpoint")
+    p.add_argument("--checkpoint", default=CHECKPOINT, help="fișierul .pth evaluat")
+    p.add_argument("--profile", default=PROFILE,
+                   help="profilul din run_train_module.py: trainval (CARMA) sau teacher_clr (profesorul cu LiDAR)")
+    p.add_argument("--data-root", default=os.environ.get("CARMA_TRAINVAL_ROOT", DATA_ROOT))
+    p.add_argument("--version", default=os.environ.get("CARMA_TRAINVAL_VERSION", VERSION))
+    p.add_argument("--split", default=SPLIT, choices=["val", "train"])
+    p.add_argument("--max-samples", type=int, default=MAX_SAMPLES, help="0 = tot split-ul")
+    p.add_argument("--dataset-percent", type=float, default=DATASET_PERCENT)
+    p.add_argument("--subset-mode", default=SUBSET_MODE, choices=["first", "random"],
+                   help="random + același seed și același --max-samples = aceleași sample-uri ca la antrenare")
+    p.add_argument("--seed", type=int, default=SUBSET_SEED)
+    p.add_argument("--num-workers", type=int, default=NUM_WORKERS)
+    p.add_argument("--decode-heat", default=VAL_DECODE_HEAT)
+    p.add_argument("--out", default=OUTPUT_DIR, help="folderul cu rezultate (implicit: lângă checkpoint)")
+    p.add_argument("--name", default=RESULT_NAME, help="prefixul fișierelor de rezultate")
+    p.add_argument("--no-viz", action="store_true", help="fără imagini la final")
+    a = p.parse_args(argv)
+
+    CHECKPOINT, PROFILE, DATA_ROOT, VERSION, SPLIT = a.checkpoint, a.profile, a.data_root, a.version, a.split
+    MAX_SAMPLES, DATASET_PERCENT, SUBSET_MODE, SUBSET_SEED = a.max_samples, a.dataset_percent, a.subset_mode, a.seed
+    NUM_WORKERS, VAL_DECODE_HEAT, OUTPUT_DIR, RESULT_NAME = a.num_workers, a.decode_heat, a.out, a.name
+    if a.no_viz:
+        SAVE_VISUALIZATIONS = False
+
+
+# -----------------------------------------------------------------------------
 # Name: _set_env
 # Type: Function
 # Description: Applies a non-empty environment override before configuration is imported.
@@ -321,6 +358,7 @@ def main() -> int:
     if str(script_dir) not in sys.path:
         sys.path.insert(0, str(script_dir))
 
+    _parse_cli_args()
     _apply_config_to_env_before_imports()
 
     from config import cfg
@@ -388,7 +426,8 @@ def main() -> int:
     print(f"checkpoint     = {checkpoint_path}")
     print(f"data_root      = {cfg.data.data_root}")
     print(f"version        = {cfg.data.version}")
-    print(f"split          = {split}")
+    print(f"profile        = {PROFILE} | model={os.environ.get('CARMA_MODEL', 'full')}")
+    print(f"split          = {split} | subset={SUBSET_MODE} seed={SUBSET_SEED}")
     print(f"max_samples    = {MAX_SAMPLES}")
     print(f"max_batches    = {MAX_BATCHES}")
     print(f"batch_size     = {BATCH_SIZE}")
