@@ -370,6 +370,7 @@ PROFILES["teacher_clr"] = {
     "CAMERA_DROPOUT_PROB": "0",
     "TRAIN_STAGE_LOAD_OPTIMIZER": "0",
     "RESET_BEST_MAP_ON_RESUME": "1",
+    "RESET_CAMERA_GUIDED_ALPHA_ON_RESUME": "0",
     "RESUME": str(PROJECT_DIR / "checkpoints" / "CARMA_map0.4922.pth"),
     # EPOCHS e epoca ȚINTĂ, nu numărul de epoci în plus: CARMA e la epoca 105 -> 113 = 8 epoci noi
     "EPOCHS": "113",
