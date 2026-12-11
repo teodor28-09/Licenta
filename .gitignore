@@ -1,0 +1,14 @@
+# fișiere mari sau generate, care nu trebuie puse în git
+checkpoints/
+*.pth
+training_logs/
+epoch_results/
+explorare/output/
+data/
+venv/
+__pycache__/
+*.pyc
+STOP_TRAINING*.txt
+download.log
+# linkurile nuScenes sunt semnate și temporare
+hpc/links.txt

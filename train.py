@@ -1008,11 +1008,19 @@ def train():
         else:
             print(f"Checkpoint fully loaded: {len(compatible)} tensors")
 
+        # RESUME_LOAD_OPTIMIZER=1 (pus de run_train_module la reluarea ACELEIAȘI rulări): reîncarcă
+        # optimizerul/scheduler-ul indiferent de etapă, ca LR-ul să continue de unde a rămas.
+        resume_same_run = os.environ.get("RESUME_LOAD_OPTIMIZER", "0").strip().lower() in {"1", "true", "yes", "on"}
         load_optim_state = (
             not skipped
-            and bool(getattr(cfg.train, 'train_stage_load_optimizer_state', False))
-            and train_stage == 'all'
-            and not extra_frozen_paths
+            and (
+                (
+                    bool(getattr(cfg.train, 'train_stage_load_optimizer_state', False))
+                    and train_stage == 'all'
+                    and not extra_frozen_paths
+                )
+                or resume_same_run
+            )
         )
         if not skipped:
             if load_optim_state:
@@ -1023,6 +1031,16 @@ def train():
                 try:
                     scheduler.load_state_dict(ckpt['scheduler'])
                     scheduler_state_loaded = True
+                    # dacă între timp s-au schimbat EPOCHS, nr. de GPU-uri sau de sample-uri, pașii rămași
+                    # din scheduler nu mai corespund -> îl refacem pentru epocile rămase (altfel OneCycle crapă)
+                    _left = int(getattr(scheduler, 'total_steps', 0)) - int(getattr(scheduler, 'last_epoch', 0))
+                    _need = optim_steps_per_epoch * max(1, int(cfg.train.epochs) - (ckpt_epoch + 1))
+                    if abs(_left - _need) > 2:
+                        scheduler_state_loaded = False
+                        print(f"[INFO] Scheduler încărcat, dar pașii rămași nu se potrivesc ({_left} vs {_need}); "
+                              "îl refac pentru epocile rămase.")
+                    else:
+                        print(f"[INFO] Optimizer + scheduler reluate: {_left} pași rămași.")
                 except Exception as e:
                     print(f"[WARN] Cannot load scheduler state: {e}")
                 if 'scaler' in ckpt:

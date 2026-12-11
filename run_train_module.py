@@ -371,7 +371,81 @@ PROFILES["teacher_clr"] = {
     "TRAIN_STAGE_LOAD_OPTIMIZER": "0",
     "RESET_BEST_MAP_ON_RESUME": "1",
     "RESUME": str(PROJECT_DIR / "checkpoints" / "CARMA_map0.4922.pth"),
+    # EPOCHS e epoca ȚINTĂ, nu numărul de epoci în plus: CARMA e la epoca 105 -> 113 = 8 epoci noi
+    "EPOCHS": "113",
+    # folder separat pe etapă; {TRAIN_STAGE} se înlocuiește după CARMA_OVERRIDES (ex. teacher_clr_lidar)
+    "CHECKPOINT_DIR": str(PROJECT_DIR / "checkpoints" / "teacher_clr_{TRAIN_STAGE}"),
+    # dacă folderul rulării are deja un checkpoint valid, continuă de acolo (după o întrerupere)
+    "RESUME_FROM_RUN_DIR": "1",
 }
+
+
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def apply_overrides() -> None:
+    """Aplică CARMA_OVERRIDES DUPĂ profil (profilul scrie peste variabilele de mediu obișnuite).
+
+    Format: "CHEIE=valoare;CHEIE=valoare" (separator ';', pentru că unele valori conțin virgule,
+    ex. LIDAR_SLICE_EDGES). Apoi înlocuiește {TRAIN_STAGE} din CHECKPOINT_DIR.
+    """
+    raw = os.environ.get("CARMA_OVERRIDES", "").strip()
+    if raw:
+        print("CARMA_OVERRIDES (aplicate după profil):")
+        for item in raw.split(";"):
+            item = item.strip()
+            if not item:
+                continue
+            if "=" not in item:
+                raise ValueError(f"CARMA_OVERRIDES: element fără '=': {item!r}")
+            key, value = item.split("=", 1)
+            os.environ[key.strip()] = value.strip()
+            print(f"  {key.strip()}={value.strip()}")
+    ckpt_dir = os.environ.get("CHECKPOINT_DIR", "")
+    if "{TRAIN_STAGE}" in ckpt_dir:
+        os.environ["CHECKPOINT_DIR"] = ckpt_dir.replace("{TRAIN_STAGE}", os.environ.get("TRAIN_STAGE", "all"))
+    print(f"  CHECKPOINT_DIR={os.environ.get('CHECKPOINT_DIR')}")
+
+
+def _checkpoint_is_finite(path: str) -> bool:
+    try:
+        import torch
+        try:
+            ckpt = torch.load(path, map_location="cpu", weights_only=False)
+        except TypeError:
+            ckpt = torch.load(path, map_location="cpu")
+        state = ckpt.get("model", ckpt) if isinstance(ckpt, dict) else {}
+        for v in state.values():
+            if torch.is_tensor(v) and v.is_floating_point() and not torch.isfinite(v).all():
+                return False
+        return True
+    except Exception as e:
+        print(f"[WARN] Nu pot citi checkpoint-ul {path}: {e}")
+        return False
+
+
+def resume_from_run_dir() -> None:
+    """Cu RESUME_FROM_RUN_DIR=1: dacă CHECKPOINT_DIR are deja un checkpoint valid al ACESTEI rulări,
+    RESUME trece pe el (în loc de checkpoint-ul de pornire, ex. CARMA) și se reîncarcă și
+    optimizerul/scheduler-ul (RESUME_LOAD_OPTIMIZER=1), ca LR-ul să continue de unde a rămas."""
+    if os.environ.get("RESUME_FROM_RUN_DIR", "0").strip().lower() not in _TRUTHY:
+        return
+    ckpt_dir = Path(os.environ.get("CHECKPOINT_DIR", ""))
+    if not ckpt_dir.is_dir():
+        print(f"[RESUME] Folder nou ({ckpt_dir}); pornesc din RESUME={os.environ.get('RESUME')}")
+        return
+    candidates = [ckpt_dir / os.environ.get("CHECKPOINT_LAST_FILENAME", "checkpoint_last.pth"),
+                  ckpt_dir / os.environ.get("CHECKPOINT_PRELAST_FILENAME", "checkpoint_prelast.pth")]
+    candidates += sorted(ckpt_dir.glob("epoch_*.pth"), reverse=True)
+    for path in candidates:
+        if path.is_file() and _checkpoint_is_finite(str(path)):
+            os.environ["RESUME"] = str(path)
+            os.environ["RESUME_LOAD_OPTIMIZER"] = "1"
+            # aceeași rulare: păstrăm cel mai bun mAP de până acum, nu îl resetăm
+            os.environ["RESET_BEST_MAP_ON_RESUME"] = "0"
+            print(f"[RESUME] Continui rularea din {path} (cu optimizer/scheduler)")
+            return
+    print(f"[RESUME] Niciun checkpoint valid în {ckpt_dir}; pornesc din RESUME={os.environ.get('RESUME')}")
 
 
 def apply_profile(stage: str) -> None:
@@ -505,6 +579,8 @@ def patch_train_stage_for_bev_neck(train_module) -> None:
 # -----------------------------------------------------------------------------
 def main() -> None:
     apply_profile(STAGE)
+    apply_overrides()
+    resume_from_run_dir()
 
     import train as train_module
 
